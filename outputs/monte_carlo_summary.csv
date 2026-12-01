@@ -1,0 +1,4 @@
+Brand,Monte Carlo mean (%),Monte Carlo std (%),Steady state (%),Abs. error (pp)
+A,29.99,1.44,30.0,0.01
+B,49.99,1.56,50.0,0.01
+C,20.02,1.24,20.0,0.02
