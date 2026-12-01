@@ -93,10 +93,22 @@ C starts first (50%) and ends last (20%) — exactly as the slides predict.
 | `outputs/monte_carlo_final_shares.csv` | final shares of all 1,000 runs |
 | `outputs/monte_carlo_summary.csv` | MC mean / std vs. steady state |
 | `outputs/market_share_over_time.png` | Monte Carlo run vs. exact curve over time |
+| `outputs/trend_percent_by_year.png` | **trend chart: simulated % of each brand in every year, years 0–50, with % labels at years 0/10/25/50** |
+| `outputs/stacked_area_market_share.png` | stacked-area view of the whole market composition per year (sums to 100%) |
+| `outputs/yearly_stacked_bars.png` | stacked bars for selected years with the exact % of each brand printed inside |
 | `outputs/monte_carlo_convergence.png` | running mean vs. number of runs |
 | `outputs/monte_carlo_distribution.png` | histogram of final shares per brand |
 
+### Trend of each brand's share per year (0–50)
+
+![Trend percent by year](outputs/trend_percent_by_year.png)
+
 ![Market share over time](outputs/market_share_over_time.png)
+
+![Stacked area market share](outputs/stacked_area_market_share.png)
+
+![Yearly stacked bars](outputs/yearly_stacked_bars.png)
+
 ![Monte Carlo convergence](outputs/monte_carlo_convergence.png)
 ![Final share distribution](outputs/monte_carlo_distribution.png)
 

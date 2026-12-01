@@ -135,32 +135,121 @@ def monte_carlo(n_runs: int = N_RUNS, seed: int = SEED):
 
 
 # ---------------------------------------------------------------- plots
+COLORS = {"A": "#1f7a6d", "B": "#d95f43", "C": "#d9a441"}
+
+
 def plot_market_share(single_hist, expected_hist):
+    """Trend chart: % of each brand in every year, years 0-50.
+
+    Thin line = one Monte Carlo run (1,000 agents, actual simulated %).
+    Thick line = exact evolution pi_{t+1} = pi_t P.
+    Dotted line = steady state.
+    """
     years = np.arange(len(single_hist))
-    colors = {"A": "#1f7a6d", "B": "#d95f43", "C": "#d9a441"}
-    fig, ax = plt.subplots(figsize=(9, 5))
+    fig, ax = plt.subplots(figsize=(10, 5.5))
     for i, b in enumerate(BRANDS):
-        ax.plot(years, single_hist[:, i] * 100, color=colors[b],
-                linewidth=1.2, alpha=0.55, label=f"Brand {b} — Monte Carlo (1 run)")
-        ax.plot(years, expected_hist[:, i] * 100, color=colors[b],
-                linewidth=2.2, label=f"Brand {b} — exact (pi P)")
-        ax.axhline(STEADY_STATE[i] * 100, color=colors[b], linestyle=":", linewidth=1)
+        ax.plot(years, single_hist[:, i] * 100, color=COLORS[b],
+                linewidth=1.1, alpha=0.55, label=f"Brand {b} — Monte Carlo (1 run)")
+        ax.plot(years, expected_hist[:, i] * 100, color=COLORS[b],
+                linewidth=2.4, label=f"Brand {b} — exact")
+        ax.axhline(STEADY_STATE[i] * 100, color=COLORS[b], linestyle=":", linewidth=1)
+        # annotate the simulated % in the final year
+        ax.annotate(f"{single_hist[-1, i]*100:.1f}%",
+                    xy=(years[-1], single_hist[-1, i] * 100),
+                    xytext=(4, 0), textcoords="offset points",
+                    color=COLORS[b], fontsize=9, fontweight="bold", va="center")
     ax.set_xlabel("Year")
     ax.set_ylabel("Market share (%)")
-    ax.set_title("Phone brand loyalty — market share over time\n"
+    ax.set_title("Phone brand loyalty — market share over time (years 0–50)\n"
                  "starting from A 20%, B 30%, C 50%  (dotted = steady state)")
+    ax.set_xlim(0, 53)
     ax.set_ylim(0, 60)
+    ax.set_xticks(range(0, 51, 5))
     ax.grid(alpha=0.3)
-    # de-duplicate legend labels by colour group
-    handles, labels = ax.get_legend_handles_labels()
-    uniq, seen = [], set()
-    for h, l in zip(handles, labels):
-        key = l.split(" — ")[0]
-        if key not in seen:
-            uniq.append((h, l)); seen.add(key)
-    ax.legend([h for h, _ in uniq], [l for _, l in uniq], loc="center right", fontsize=8)
+    ax.legend(loc="center right", fontsize=8)
     fig.tight_layout()
     fig.savefig(OUT / "market_share_over_time.png", dpi=200)
+    plt.close(fig)
+
+
+def plot_trend_percent_by_year(single_hist):
+    """Clean trend chart: only the simulated % of each brand per year.
+
+    Markers every 5 years and value labels at years 0, 10, 25 and 50,
+    so the % of each brand in a given year can be read directly.
+    """
+    years = np.arange(len(single_hist))
+    fig, ax = plt.subplots(figsize=(11, 6))
+    for i, b in enumerate(BRANDS):
+        y = single_hist[:, i] * 100
+        ax.plot(years, y, color=COLORS[b], linewidth=2.2, label=f"Brand {b}")
+        ax.plot(years[::5], y[::5], "o", color=COLORS[b], markersize=5)
+        for yr in (0, 10, 25, 50):
+            ax.annotate(f"{y[yr]:.1f}%", xy=(yr, y[yr]),
+                        xytext=(0, 9), textcoords="offset points",
+                        color=COLORS[b], fontsize=8.5, fontweight="bold",
+                        ha="center")
+        ax.axhline(STEADY_STATE[i] * 100, color=COLORS[b], linestyle="--",
+                   linewidth=1, alpha=0.6)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Customers (%)")
+    ax.set_title("Trend of each brand's share — simulated % per year (0–50)\n"
+                 "dashed = steady state: A 30%, B 50%, C 20%")
+    ax.set_xlim(0, 50)
+    ax.set_ylim(0, 62)
+    ax.set_xticks(range(0, 51, 2))
+    ax.tick_params(axis="x", labelsize=8)
+    ax.grid(alpha=0.3)
+    ax.legend(loc="center right", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(OUT / "trend_percent_by_year.png", dpi=200)
+    plt.close(fig)
+
+
+def plot_stacked_area(expected_hist):
+    """Stacked-area view (exact evolution): the 3 shares always sum to 100%,
+    so this shows the composition of the whole market in each year."""
+    years = np.arange(len(expected_hist))
+    fig, ax = plt.subplots(figsize=(11, 5.5))
+    ax.stackplot(years, *[expected_hist[:, i] * 100 for i in range(3)],
+                 labels=[f"Brand {b}" for b in BRANDS],
+                 colors=[COLORS[b] for b in BRANDS], alpha=0.85)
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Market share (%)")
+    ax.set_title("Market composition per year — stacked (exact evolution, years 0–50)")
+    ax.set_xlim(0, 50)
+    ax.set_ylim(0, 100)
+    ax.set_xticks(range(0, 51, 5))
+    ax.grid(alpha=0.25)
+    ax.legend(loc="center right", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(OUT / "stacked_area_market_share.png", dpi=200)
+    plt.close(fig)
+
+
+def plot_yearly_stacked_bars(single_hist):
+    """Stacked bars for selected years, with the exact % printed inside,
+    for reading the share of each brand in a specific year at a glance."""
+    chosen = [0, 1, 2, 3, 5, 10, 20, 30, 40, 50]
+    fig, ax = plt.subplots(figsize=(11, 5.5))
+    bottom = np.zeros(len(chosen))
+    for i, b in enumerate(BRANDS):
+        vals = single_hist[chosen, i] * 100
+        ax.bar([str(y) for y in chosen], vals, bottom=bottom,
+               color=COLORS[b], label=f"Brand {b}")
+        for x, (v, bot) in enumerate(zip(vals, bottom)):
+            if v >= 7:
+                ax.text(x, bot + v / 2, f"{v:.1f}%", ha="center", va="center",
+                        color="white", fontsize=9, fontweight="bold")
+        bottom += vals
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Customers (%)")
+    ax.set_title("Simulated share of each brand in selected years (Monte Carlo run)")
+    ax.set_ylim(0, 100)
+    ax.grid(axis="y", alpha=0.3)
+    ax.legend(fontsize=10, loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=3)
+    fig.tight_layout()
+    fig.savefig(OUT / "yearly_stacked_bars.png", dpi=200)
     plt.close(fig)
 
 
@@ -237,6 +326,9 @@ if __name__ == "__main__":
     print(summary.to_string(index=False))
 
     plot_market_share(single_hist, expected_hist)
+    plot_trend_percent_by_year(single_hist)
+    plot_stacked_area(expected_hist)
+    plot_yearly_stacked_bars(single_hist)
     plot_monte_carlo_convergence(finals)
     plot_final_distribution(finals)
     print(f"\nSaved CSVs and plots to: {OUT}")
