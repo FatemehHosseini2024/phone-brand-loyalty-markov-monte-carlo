@@ -185,8 +185,10 @@ def plot_trend_percent_by_year(single_hist):
         ax.plot(years, y, color=COLORS[b], linewidth=2.2, label=f"Brand {b}")
         ax.plot(years[::5], y[::5], "o", color=COLORS[b], markersize=5)
         for yr in (0, 10, 25, 50):
+            # keep the year-50 label inside the axes (it sits on the edge)
+            dx = -14 if yr == 50 else (8 if yr == 0 else 0)
             ax.annotate(f"{y[yr]:.1f}%", xy=(yr, y[yr]),
-                        xytext=(0, 9), textcoords="offset points",
+                        xytext=(dx, 9), textcoords="offset points",
                         color=COLORS[b], fontsize=8.5, fontweight="bold",
                         ha="center")
         ax.axhline(STEADY_STATE[i] * 100, color=COLORS[b], linestyle="--",
