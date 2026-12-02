@@ -1,101 +1,254 @@
 """
 Phone Brand Loyalty — Markov Chain simulation with Monte Carlo
-Multi-Agent Systems course homework
+شبیه‌سازی وفاداری مشتریان به برندهای موبایل با زنجیره‌ی مارکوف و روش مونت‌کارلو
+Multi-Agent Systems course homework — تمرین درس سیستم‌های چندعاملی
 
-States: A, B, C (phone brands)
-Transition matrix P (from the slides in the photo):
+====================================================================
+ایده‌ی کلی برنامه (قبل از خواندن کد این را بخوان):
+====================================================================
+سه برند موبایل داریم: A و B و C. این سه برند «حالت» (State) های سیستم‌اند.
+هر مشتری یک «عامل» (Agent) است و حالتش همان برندی است که الان دارد.
 
-            next A   next B   next C
-  from A      0.7      0.2      0.1
-  from B      0.1      0.8      0.1
-  from C      0.2      0.2      0.6
+در پایان هر سال، هر مشتری یا برندش را نگه می‌دارد یا به برند دیگری می‌رود.
+اینکه به کجا برود تصادفی است و احتمال‌هایش در «ماتریس انتقال» P داده شده:
 
-Initial distribution (slide 3): A 20%, B 30%, C 50%
-Theoretical steady state:        A 30%, B 50%, C 20%   (pi * P = pi)
+            سال بعد: A    سال بعد: B    سال بعد: C
+  از A          0.7          0.2           0.1
+  از B          0.1          0.8           0.1
+  از C          0.2          0.2           0.6
 
-Each customer is an independent agent. Every year (time step) each agent
-draws a uniform random number in [0, 1) and moves according to the row of P
-for its current brand — this is exactly the Monte Carlo sampling step
-described in class:
-  e.g. for a customer in A:  r < 0.7 -> stay in A
-                             0.7 <= r < 0.9 -> move to B
-                             r >= 0.9 -> move to C
+مثلاً سطر اول می‌گوید: مشتریِ A با احتمال ۷۰٪ در A می‌ماند،
+با احتمال ۲۰٪ به B می‌رود و با احتمال ۱۰٪ به C می‌رود.
+
+روش مونت‌کارلو (Monte Carlo) در این برنامه:
+  برای هر مشتری یک عدد تصادفی یکنواخت بین ۰ و ۱ تولید می‌کنیم و بر اساس
+  اینکه این عدد در کدام بازه بیفتد، برند سال بعدش مشخص می‌شود.
+  مثال برای مشتریِ A:  عدد < 0.7  یعنی ماندن در A
+                       0.7 تا 0.9 یعنی رفتن به B
+                       بالای 0.9  یعنی رفتن به C
+
+توزیع اولیه (از اسلایدها): A ‏۲۰٪ ، B ‏۳۰٪ ، C ‏۵۰٪
+وضعیت پایدار نظری (Steady State) که از حل pi * P = pi به دست می‌آید:
+  A ‏۳۰٪ ، B ‏۵۰٪ ، C ‏۲۰٪
+هدف برنامه این است که نشان دهد شبیه‌سازی تصادفی، در نهایت به همین
+اعداد نظری می‌رسد.
+
+نکته‌ی مهم درباره‌ی کدگذاری برندها:
+  در کل برنامه برندها با عدد نگه داشته می‌شوند، نه با حرف:
+      A = 0   ،   B = 1   ،   C = 2
+  چون کار با آرایه‌های عددی در NumPy هم ساده‌تر است هم سریع‌تر.
+  پس هر وقت در کد عدد 0 دیدی یعنی برند A، عدد 1 یعنی B و عدد 2 یعنی C.
 """
 
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-from pathlib import Path
+# ---------------------------------------------------------------------
+# کتابخانه‌ها
+# ---------------------------------------------------------------------
+import numpy as np            # محاسبات عددی و تولید اعداد تصادفی (اصلی‌ترین ابزار ما)
+import pandas as pd           # ساخت جدول (DataFrame) و ذخیره‌ی خروجی‌ها به صورت CSV
+import matplotlib.pyplot as plt  # رسم نمودارها
+from pathlib import Path      # ساخت مسیر پوشه‌ی خروجی به شکلی که روی هر سیستمی کار کند
 
-# ---------------------------------------------------------------- config
+# ---------------------------------------------------------------------
+# تعریف مسئله — ثابت‌های برنامه
+# ---------------------------------------------------------------------
+# اسم برندها؛ فقط برای برچسب جدول‌ها و نمودارها استفاده می‌شود.
 BRANDS = ["A", "B", "C"]
+
+# ماتریس انتقال P:
+#   سطر i  = برند فعلی مشتری
+#   ستون j = برندی که سال بعد انتخاب می‌کند
+#   P[i][j] = احتمال رفتن از برند i به برند j در یک سال
+# ویژگی مهم: مجموع هر سطر باید دقیقاً ۱ باشد، چون مشتری در هر سال
+# حتماً در یکی از سه برند قرار می‌گیرد (راه چهارمی وجود ندارد).
 P = np.array([
-    [0.7, 0.2, 0.1],   # from A
-    [0.1, 0.8, 0.1],   # from B
-    [0.2, 0.2, 0.6],   # from C
-], dtype=float)
+    [0.7, 0.2, 0.1],   # از A: ‏۷۰٪ می‌ماند، ۲۰٪ به B، ‏۱۰٪ به C
+    [0.1, 0.8, 0.1],   # از B: ‏۱۰٪ به A، ‏۸۰٪ می‌ماند (وفادارترین)، ۱۰٪ به C
+    [0.2, 0.2, 0.6],   # از C: ‏۲۰٪ به A، ‏۲۰٪ به B، ‏۶۰٪ می‌ماند (کم‌وفاترین)
+], dtype=float)        # dtype=float یعنی همه‌ی اعداد اعشاری‌اند، نه صحیح
 
-INITIAL_SHARES = np.array([0.20, 0.30, 0.50])   # A, B, C
-STEADY_STATE   = np.array([0.30, 0.50, 0.20])   # theoretical, from slides
+# توزیع اولیه‌ی بازار در سال صفر (از اسلایدها): از هر ۱۰۰ مشتری،
+# ۲۰ نفر A دارند، ۳۰ نفر B و ۵۰ نفر C.
+INITIAL_SHARES = np.array([0.20, 0.30, 0.50])   # به ترتیب: A , B , C
 
-N_CUSTOMERS = 1000      # agents
-N_YEARS     = 50        # time steps for a single run
-N_RUNS      = 1000      # independent Monte Carlo repetitions
-SEED        = 42
+# وضعیت پایدار نظری که از حل دستی pi * P = pi در اسلایدها به دست آمده.
+# برنامه در انتها نتیجه‌ی شبیه‌سازی را با همین اعداد مقایسه می‌کند.
+STEADY_STATE = np.array([0.30, 0.50, 0.20])     # به ترتیب: A , B , C
 
+# --- تنظیمات شبیه‌سازی (اگر خواستی آزمایش دیگری بگیری، همین‌ها را عوض کن) ---
+N_CUSTOMERS = 1000   # تعداد مشتری‌ها (عامل‌ها) در هر شبیه‌سازی
+N_YEARS = 50         # هر شبیه‌سازی چند سال جلو می‌رود
+N_RUNS = 1000        # کل شبیه‌سازی چند بار مستقل تکرار می‌شود (قلب مونت‌کارلو)
+SEED = 42            # دانه‌ی مولد اعداد تصادفی:
+                     # با ثابت نگه داشتن seed، اعداد تصادفی در هر اجرا دقیقاً
+                     # یکسان تولید می‌شوند و نتیجه «قابل تکرار» (reproducible) است.
+                     # اگر seed را عوض کنی، اعداد کمی فرق می‌کنند ولی نتیجه‌ی
+                     # کلی (نزدیک شدن به ۳۰/۵۰/۲۰) همان می‌ماند.
+
+# پوشه‌ای که همه‌ی خروجی‌ها (CSV و نمودار) داخلش ذخیره می‌شوند.
+# Path(__file__).parent یعنی «همان پوشه‌ای که این فایل کد در آن قرار دارد»،
+# پس برنامه از هر پوشه‌ای اجرا شود، خروجی‌ها کنار خودش ساخته می‌شوند.
 OUT = Path(__file__).parent / "outputs"
-OUT.mkdir(exist_ok=True)
+OUT.mkdir(exist_ok=True)   # اگر پوشه‌ی outputs نبود بسازش؛ اگر بود خطا نده
 
-# sanity check: every row of P must sum to 1
+# کنترل سلامت ورودی: مجموع احتمال‌های هر سطر P باید ۱ باشد.
+# axis=1 یعنی جمع زدن در جهت سطرها.
+# از allclose (به جای مساوی دقیق) استفاده شده چون اعداد اعشاری در کامپیوتر
+# ممکن است خطای بسیار کوچکی داشته باشند (مثلاً 0.9999999 به جای 1).
+# اگر این شرط برقرار نباشد، برنامه همان اول با پیام خطا متوقف می‌شود
+# تا با ماتریس اشتباه، نتیجه‌ی اشتباه تولید نکند.
 assert np.allclose(P.sum(axis=1), 1.0), "Rows of P must sum to 1"
 
 
-# ---------------------------------------------------------------- helpers
+# ---------------------------------------------------------------------
+# توابع کمکی
+# ---------------------------------------------------------------------
 def initial_agents(rng: np.random.Generator, n: int) -> np.ndarray:
-    """Create n agents with states drawn from the initial distribution."""
+    """ساخت n مشتری اولیه با همان توزیع اولیه‌ی بازار.
+
+    ورودی‌ها:
+        rng : مولد اعداد تصادفی (برای به‌هم ریختن ترتیب مشتری‌ها)
+        n   : تعداد کل مشتری‌ها (اینجا ۱۰۰۰)
+    خروجی:
+        آرایه‌ای به طول n که هر خانه‌اش حالت یک مشتری است (0=A , 1=B , 2=C)
+        مثال: [2, 0, 1, 2, 2, ...] یعنی مشتری اول C دارد، دومی A، سومی B ...
+    """
+    # تعداد هر برند = سهم اولیه × تعداد کل
+    # برای ۱۰۰۰ مشتری: ‏[200 , 300 , 500]
+    # np.round گرد می‌کند و astype(int) نتیجه را به عدد صحیح تبدیل می‌کند.
     counts = np.round(INITIAL_SHARES * n).astype(int)
-    counts[-1] = n - counts[:-1].sum()          # fix rounding
+
+    # اصلاح خطای گرد کردن: اگر به خاطر گرد کردن، جمع تعدادها ۹۹۹ یا ۱۰۰۱ شد،
+    # اختلاف را روی برند آخر (C) می‌گذاریم تا جمع دقیقاً n شود.
+    counts[-1] = n - counts[:-1].sum()
+
+    # ساخت آرایه‌ی مشتری‌ها: ۲۰۰ بار عدد 0، سپس ۳۰۰ بار عدد 1، سپس ۵۰۰ بار عدد 2
+    # np.arange(3) یعنی [0, 1, 2] و np.repeat هر کدام را به تعداد لازم تکرار می‌کند.
     agents = np.repeat(np.arange(3), counts)
+
+    # به‌هم ریختن ترتیب مشتری‌ها، تا آرایه به صورت دسته‌های مرتبِ
+    # «اول همه A، بعد همه B، بعد همه C» نباشد.
+    # (از نظر نتیجه‌ی شبیه‌سازی فرقی ندارد؛ فقط نمایش واقعی‌تری از یک جمعیت است.)
     rng.shuffle(agents)
     return agents
 
 
 def step_agents(agents: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Advance every agent one year using Monte Carlo sampling from P."""
-    r = rng.random(len(agents))                  # one uniform draw per agent
-    cumulative = np.cumsum(P, axis=1)            # row-wise cumulative probs
-    # new state = first column whose cumulative probability exceeds r
+    """جلو بردن همه‌ی مشتری‌ها به اندازه‌ی یک سال — قلب روش مونت‌کارلو.
+
+    برای هر مشتری یک عدد تصادفی می‌سازیم و با احتمال‌های تجمعی سطرِ
+    برند فعلی‌اش مقایسه می‌کنیم تا برند سال بعدش مشخص شود.
+    این کار برای هر ۱۰۰۰ مشتری «هم‌زمان و برداری» انجام می‌شود
+    (بدون حلقه‌ی تک‌به‌تک)، برای همین خیلی سریع است.
+
+    ورودی: آرایه‌ی حالت فعلی همه‌ی مشتری‌ها
+    خروجی: آرایه‌ی حالت آن‌ها در سال بعد
+    """
+    # قدم ۱: برای هر مشتری دقیقاً یک عدد تصادفی یکنواخت در بازه‌ی [0, 1) بساز.
+    # len(agents) یعنی تعداد مشتری‌ها، پس به تعداد مشتری‌ها عدد تصادفی داریم.
+    r = rng.random(len(agents))
+
+    # قدم ۲: احتمال‌های تجمعی هر سطر P را حساب کن (cumsum = جمع تجمعی):
+    #   سطر A: [0.7 , 0.2 , 0.1]  می‌شود  [0.7 , 0.9 , 1.0]
+    #   سطر B: [0.1 , 0.8 , 0.1]  می‌شود  [0.1 , 0.9 , 1.0]
+    #   سطر C: [0.2 , 0.2 , 0.6]  می‌شود  [0.2 , 0.4 , 1.0]
+    # این اعداد همان «مرزهای بازه» هستند: عدد تصادفی در هر بازه‌ای بیفتد،
+    # مشتری به همان برند می‌رود.
+    cumulative = np.cumsum(P, axis=1)
+
+    # قدم ۳: پیدا کردن برند جدید هر مشتری — این خط در نگاه اول مبهم است،
+    # پس با یک مثال بازش می‌کنیم:
+    #
+    # فرض کن مشتری در A است (سطرش [0.7 , 0.9 , 1.0] است) و عددش r = 0.82 شده.
+    # عبارت (r > مرزها) برای سه مرز این می‌شود: [True , False , False]
+    # چون 0.82 فقط از مرز اول (0.7) بزرگ‌تر است.
+    # حالا sum این‌ها = 1 می‌شود و عدد 1 یعنی برند B. ✔
+    #
+    # مثال دوم: همان مشتری با r = 0.35:
+    #   [False , False , False] → جمع = 0 → برند A (در A می‌ماند). ✔
+    # مثال سوم: r = 0.95:
+    #   [True , True , False] → جمع = 2 → برند C. ✔
+    #
+    # پس «تعداد مرزهایی که عدد تصادفی از آن‌ها رد شده» دقیقاً شماره‌ی برند جدید است.
+    #
+    # جزئیات نحوی این خط:
+    #   cumulative[agents] : برای هر مشتری، سطرِ مربوط به برند فعلی خودش را
+    #                        از جدول تجمعی برمی‌دارد (یک جدول ۱۰۰۰×۳ می‌سازد).
+    #   r[:, None]         : آرایه‌ی اعداد تصادفی را از شکل (1000,) به شکل
+    #                        (1000, 1) درمی‌آورد تا بتوان آن را با جدول ۱۰۰۰×۳
+    #                        مقایسه کرد (هر عدد با هر سه مرزِ سطر خودش).
+    #   .sum(axis=1)       : برای هر مشتری (هر سطر) تعداد True ها را می‌شمارد.
     new_agents = (r[:, None] > cumulative[agents]).sum(axis=1)
+
+    # خروجی sum از نوع بولی/صحیحِ NumPy است؛ برای اطمینان به int تبدیلش می‌کنیم.
     return new_agents.astype(int)
 
 
 def shares_of(agents: np.ndarray) -> np.ndarray:
+    """حساب کردن درصد (سهم) هر برند از کل مشتری‌ها.
+
+    مثال: اگر از ۱۰۰۰ مشتری، ۳۰۰ نفر A داشته باشند خروجی A برابر 0.30 می‌شود.
+    روش: برای هر برند می‌شماریم چند مشتری آن حالت را دارند و بر کل تقسیم می‌کنیم.
+    (agents == i) یک آرایه‌ی True/False می‌سازد و mean آن همان نسبت است،
+    چون True یعنی 1 و False یعنی 0.)
+    خروجی: آرایه‌ی سه‌تایی [سهم A , سهم B , سهم C] — به صورت کسر، نه درصد.
+    """
     return np.array([(agents == i).mean() for i in range(3)])
 
 
-# ---------------------------------------------------------------- 1) single agent-based run
+# ---------------------------------------------------------------------
+# ۱) یک اجرای کامل شبیه‌سازی (یک بار، ۵۰ سال)
+# ---------------------------------------------------------------------
 def single_run(seed: int = SEED):
+    """یک بار شبیه‌سازی کامل: ۱۰۰۰ مشتری، از سال ۰ تا سال ۵۰.
+
+    خروجی‌ها:
+        df      : جدول (DataFrame) درصد هر برند در هر سال — در CSV هم ذخیره می‌شود
+        history : همان اعداد به صورت آرایه، برای رسم نمودار
+    """
+    # ساخت مولد اعداد تصادفی با seed ثابت تا این اجرا قابل تکرار باشد.
     rng = np.random.default_rng(seed)
+
+    # سال صفر: مشتری‌های اولیه با توزیع ۲۰/۳۰/۵۰ ساخته می‌شوند.
     agents = initial_agents(rng, N_CUSTOMERS)
+
+    # اولین سطر تاریخچه، سهم‌های سال صفر است (قبل از هر جابه‌جایی).
     history = [shares_of(agents)]
-    for _ in range(N_YEARS):
-        agents = step_agents(agents, rng)
-        history.append(shares_of(agents))
+
+    # حلقه‌ی سال‌ها: هر دورِ حلقه یعنی یک سال گذشت.
+    for _ in range(N_YEARS):            # اسم متغیر _ یعنی «مقدارش را لازم نداریم»
+        agents = step_agents(agents, rng)   # همه یک سال جلو می‌روند
+        history.append(shares_of(agents))   # سهم‌های این سال را ثبت کن
+
+    # تبدیل فهرست تاریخچه به آرایه‌ی دوبعدی: ۵۱ سطر (سال ۰ تا ۵۰) × ۳ ستون (برندها)
     history = np.array(history)
+
+    # ساخت جدول خوانا با ستون «Year» در ابتدای آن و ذخیره در فایل CSV
     df = pd.DataFrame(history, columns=[f"Brand {b}" for b in BRANDS])
-    df.insert(0, "Year", range(len(df)))
-    df.to_csv(OUT / "single_run_history.csv", index=False)
+    df.insert(0, "Year", range(len(df)))   # ستون سال: 0 , 1 , 2 , ... , 50
+    df.to_csv(OUT / "single_run_history.csv", index=False)  # index=False یعنی شماره‌ی سطر اضافی ذخیره نشود
     return df, history
 
 
-# ---------------------------------------------------------------- 2) exact (deterministic) evolution
+# ---------------------------------------------------------------------
+# ۲) محاسبه‌ی دقیق ریاضی (بدون هیچ تصادفی) — برای مقایسه با شبیه‌سازی
+# ---------------------------------------------------------------------
 def expected_evolution():
-    """pi_{t+1} = pi_t @ P — no randomness, the textbook curve."""
-    pi = INITIAL_SHARES.copy()
-    rows = [pi.copy()]
+    """محاسبه‌ی سهم بازار در هر سال با فرمول کتاب: pi_{t+1} = pi_t @ P
+
+    فرقش با شبیه‌سازی: اینجا هیچ مشتری و هیچ عدد تصادفی‌ای در کار نیست؛
+    خودِ بردار احتمال هر سال در ماتریس P ضرب می‌شود.
+    این منحنی «میانگینِ مورد انتظار» است و منحنی شبیه‌سازی باید دور همین
+    نوسان کند و به آن نزدیک شود. اگر این دو به هم رسیدند، یعنی کد درست است.
+    """
+    pi = INITIAL_SHARES.copy()   # بردار سهم فعلی؛ از توزیع اولیه شروع می‌کنیم.
+                                 # copy یعنی یک نسخه‌ی جدا، تا آرایه‌ی اصلی دست نخورد.
+    rows = [pi.copy()]           # سطر اول: سال صفر
+
     for _ in range(N_YEARS):
-        pi = pi @ P
-        rows.append(pi.copy())
+        pi = pi @ P              # ضرب بردار (1×3) در ماتریس (3×3) → بردار سال بعد
+        rows.append(pi.copy())   # کپی می‌گیریم چون pi در دور بعد عوض می‌شود؛
+                                 # اگر کپی نگیریم همه‌ی سطرها به یک آرایه اشاره می‌کنند!
+
     rows = np.array(rows)
     df = pd.DataFrame(rows, columns=[f"Brand {b}" for b in BRANDS])
     df.insert(0, "Year", range(len(df)))
@@ -103,94 +256,152 @@ def expected_evolution():
     return df, rows
 
 
-# ---------------------------------------------------------------- 3) steady state, solved numerically
+# ---------------------------------------------------------------------
+# ۳) حل عددی وضعیت پایدار (Steady State)
+# ---------------------------------------------------------------------
 def solve_steady_state():
-    """Solve pi P = pi with sum(pi) = 1 as a linear system."""
-    # (P^T - I) pi = 0, replace last equation with sum(pi) = 1
+    """حل عددی معادله‌ی pi * P = pi با شرط pi_A + pi_B + pi_C = 1
+
+    چرا این ترفند لازم است؟
+    معادله‌ی pi * P = pi را می‌توان به صورت (P^T − I) * pi = 0 نوشت.
+    اما این دستگاه به‌تنهایی بی‌نهایت جواب دارد (هر مضربی از جواب هم جواب است)،
+    پس یکتایی ندارد. برای یکتا شدن، یکی از معادله‌هایش را دور می‌اندازیم و
+    به جایش شرط «مجموع احتمال‌ها = ۱» را می‌گذاریم. آن وقت دستگاه ۳ معادله و
+    ۳ مجهول دارد و با np.linalg.solve حل می‌شود.
+
+    خروجی مورد انتظار: [0.3 , 0.5 , 0.2]
+    """
+    # A همان ماتریس ضرایب دستگاه است: ترانهاده‌ی P منهای ماتریس همانی I
+    # (np.eye(3) ماتریس همانی ۳×۳ است: قطر اصلی ۱ و بقیه ۰)
     A = P.T - np.eye(3)
+
+    # سطر آخر دستگاه را با شرط مجموع = ۱ جایگزین کن: [1 , 1 , 1] . pi = 1
     A[-1, :] = 1.0
+
+    # سمت راست دستگاه: دو معادله‌ی اول صفرند، معادله‌ی آخر (شرط مجموع) برابر ۱ است.
     b = np.array([0.0, 0.0, 1.0])
+
+    # حل دستگاه خطی A * pi = b
     pi = np.linalg.solve(A, b)
     return pi
 
 
-# ---------------------------------------------------------------- 4) Monte Carlo: many independent runs
+# ---------------------------------------------------------------------
+# ۴) مونت‌کارلو: تکرار کل شبیه‌سازی بارها و میانگین‌گیری
+# ---------------------------------------------------------------------
 def monte_carlo(n_runs: int = N_RUNS, seed: int = SEED):
-    """Repeat the whole 50-year simulation n_runs times.
+    """اجرای مستقل کل شبیه‌سازی به تعداد n_runs بار.
 
-    Returns the final-year market share of every run, so we can average
-    them and see the Monte Carlo estimate converge to the steady state.
+    چرا تکرار؟ چون یک اجرای تکی به اعداد تصادفی همان اجرا وابسته است و
+    ممکن است یکی‌دو درصد خطا داشته باشد (نویز). وقتی ۱۰۰۰ اجرای مستقل را
+    میانگین می‌گیریم، نویزها همدیگر را خنثی می‌کنند و تخمین دقیقی از
+    رفتار واقعی سیستم به دست می‌آید. این دقیقاً ایده‌ی روش مونت‌کارلو است.
+
+    از هر اجرا فقط سهم‌های «سال پایانی» (سال ۵۰) نگه داشته می‌شود،
+    چون سؤال ما این است: در بلندمدت سهم هر برند چقدر می‌شود؟
+
+    خروجی‌ها:
+        df     : جدول سهم پایانی هر اجرا (۱۰۰۰ سطر) — در CSV هم ذخیره می‌شود
+        finals : همان اعداد به صورت آرایه‌ی (1000 × 3)
     """
     rng = np.random.default_rng(seed)
+
+    # از قبل یک جدول خالی ۱۰۰۰×۳ آماده می‌کنیم و هر اجرا یک سطرش را پر می‌کند.
     finals = np.empty((n_runs, 3))
+
     for run in range(n_runs):
+        # هر اجرا از اول شروع می‌شود: مشتری‌های تازه با توزیع اولیه.
+        # دقت: مولد rng بین اجراها ادامه پیدا می‌کند (دوباره ساخته نمی‌شود)،
+        # پس هر اجرا اعداد تصادفی متفاوتی می‌گیرد و اجراها واقعاً مستقل‌اند.
         agents = initial_agents(rng, N_CUSTOMERS)
+
+        # این اجرا را ۵۰ سال جلو ببر (در اینجا تاریخچه‌ی سال‌های میانی لازم نیست).
         for _ in range(N_YEARS):
             agents = step_agents(agents, rng)
+
+        # فقط نتیجه‌ی نهایی این اجرا را در سطر خودش ذخیره کن.
         finals[run] = shares_of(agents)
+
     df = pd.DataFrame(finals, columns=[f"Brand {b}" for b in BRANDS])
-    df.insert(0, "Run", range(1, n_runs + 1))
+    df.insert(0, "Run", range(1, n_runs + 1))   # شماره‌ی اجرا از ۱ تا ۱۰۰۰
     df.to_csv(OUT / "monte_carlo_final_shares.csv", index=False)
     return df, finals
 
 
-# ---------------------------------------------------------------- plots
+# ---------------------------------------------------------------------
+# نمودارها
+# ---------------------------------------------------------------------
+# رنگ ثابت هر برند در همه‌ی نمودارها (تا خواننده بین نمودارها گیج نشود):
+#   A سبزآبی ، B نارنجی‌قرمز ، C زرد طلایی
 COLORS = {"A": "#1f7a6d", "B": "#d95f43", "C": "#d9a441"}
 
 
 def plot_market_share(single_hist, expected_hist):
-    """Trend chart: % of each brand in every year, years 0-50.
+    """نمودار مقایسه‌ای: شبیه‌سازی در برابر محاسبه‌ی دقیق، سال‌های ۰ تا ۵۰.
 
-    Thin line = one Monte Carlo run (1,000 agents, actual simulated %).
-    Thick line = exact evolution pi_{t+1} = pi_t P.
-    Dotted line = steady state.
+    برای هر برند دو خط کشیده می‌شود:
+      خط نازک و کم‌رنگ = یک اجرای مونت‌کارلو (اعداد واقعی و تصادفی شبیه‌سازی)
+      خط ضخیم          = محاسبه‌ی دقیق pi @ P (بدون تصادف)
+      خط نقطه‌چین افقی = مقدار وضعیت پایدار آن برند
+    اگر خط نازک دور خط ضخیم نوسان کند و هر دو به خط‌چین برسند، مدل درست است.
     """
-    years = np.arange(len(single_hist))
-    fig, ax = plt.subplots(figsize=(10, 5.5))
+    years = np.arange(len(single_hist))   # محور افقی: [0 , 1 , ... , 50]
+    fig, ax = plt.subplots(figsize=(10, 5.5))   # ساخت بوم نمودار (عرض ۱۰، ارتفاع ۵٫۵ اینچ)
+
+    # حلقه روی سه برند؛ i شماره‌ی برند (0,1,2) و b حرف آن (A,B,C) است.
     for i, b in enumerate(BRANDS):
+        # مقادیر در history به صورت کسر (0 تا 1) هستند؛ ×100 یعنی تبدیل به درصد.
         ax.plot(years, single_hist[:, i] * 100, color=COLORS[b],
                 linewidth=1.1, alpha=0.55, label=f"Brand {b} — Monte Carlo (1 run)")
         ax.plot(years, expected_hist[:, i] * 100, color=COLORS[b],
                 linewidth=2.4, label=f"Brand {b} — exact")
+        # خط افقی نقطه‌چین در ارتفاع وضعیت پایدار این برند
         ax.axhline(STEADY_STATE[i] * 100, color=COLORS[b], linestyle=":", linewidth=1)
-        # annotate the simulated % in the final year
+        # نوشتن درصد شبیه‌سازی در سال پایانی، کنار انتهای منحنی
         ax.annotate(f"{single_hist[-1, i]*100:.1f}%",
                     xy=(years[-1], single_hist[-1, i] * 100),
                     xytext=(4, 0), textcoords="offset points",
                     color=COLORS[b], fontsize=9, fontweight="bold", va="center")
-    ax.set_xlabel("Year")
-    ax.set_ylabel("Market share (%)")
+
+    ax.set_xlabel("Year")                       # برچسب محور افقی
+    ax.set_ylabel("Market share (%)")           # برچسب محور عمودی
     ax.set_title("Phone brand loyalty — market share over time (years 0–50)\n"
                  "starting from A 20%, B 30%, C 50%  (dotted = steady state)")
-    ax.set_xlim(0, 53)
-    ax.set_ylim(0, 60)
-    ax.set_xticks(range(0, 51, 5))
-    ax.grid(alpha=0.3)
-    ax.legend(loc="center right", fontsize=8)
-    fig.tight_layout()
-    fig.savefig(OUT / "market_share_over_time.png", dpi=200)
-    plt.close(fig)
+    ax.set_xlim(0, 53)                          # کمی فضای خالی سمت راست برای برچسب‌های انتهایی
+    ax.set_ylim(0, 60)                          # محور عمودی از ۰ تا ۶۰ درصد
+    ax.set_xticks(range(0, 51, 5))              # درجه‌بندی محور افقی: هر ۵ سال
+    ax.grid(alpha=0.3)                          # خطوط شبکه‌ی کم‌رنگ برای خوانایی
+    ax.legend(loc="center right", fontsize=8)   # راهنمای نمودار (Legend)
+    fig.tight_layout()                          # جلوگیری از بریده شدن عنوان و برچسب‌ها
+    fig.savefig(OUT / "market_share_over_time.png", dpi=200)   # ذخیره با کیفیت ۲۰۰ dpi
+    plt.close(fig)                              # بستن بوم تا حافظه آزاد شود
 
 
 def plot_trend_percent_by_year(single_hist):
-    """Clean trend chart: only the simulated % of each brand per year.
+    """نمودار اصلی ارائه: فقط روند درصد هر برند در هر سال (۰ تا ۵۰).
 
-    Markers every 5 years and value labels at years 0, 10, 25 and 50,
-    so the % of each brand in a given year can be read directly.
+    روی منحنی‌ها در سال‌های ۰، ۱۰، ۲۵ و ۵۰ مقدار دقیق درصد نوشته شده
+    تا خواننده بدون حدس زدن از روی محور، عدد هر سال را ببیند.
+    خط‌های خط‌چین افقی = وضعیت پایدار (۳۰٪ ، ۵۰٪ ، ۲۰٪).
     """
     years = np.arange(len(single_hist))
     fig, ax = plt.subplots(figsize=(11, 6))
     for i, b in enumerate(BRANDS):
-        y = single_hist[:, i] * 100
+        y = single_hist[:, i] * 100             # درصد این برند در همه‌ی سال‌ها
         ax.plot(years, y, color=COLORS[b], linewidth=2.2, label=f"Brand {b}")
+        # نقطه‌گذاری هر ۵ سال روی منحنی (years[::5] یعنی از اول، یکی‌درمیانِ ۵تایی)
         ax.plot(years[::5], y[::5], "o", color=COLORS[b], markersize=5)
+        # نوشتن مقدار درصد در چند سال منتخب
         for yr in (0, 10, 25, 50):
-            # keep the year-50 label inside the axes (it sits on the edge)
+            # جابه‌جایی برچسب سال ۵۰ به سمت چپ (dx=-14) چون در لبه‌ی راست نمودار
+            # قرار می‌گیرد و اگر وسط‌چین باشد نصفش از بوم بیرون می‌زند و بریده می‌شود.
+            # برچسب سال صفر هم کمی به راست جابه‌جا می‌شود تا روی محور نیفتد.
             dx = -14 if yr == 50 else (8 if yr == 0 else 0)
             ax.annotate(f"{y[yr]:.1f}%", xy=(yr, y[yr]),
                         xytext=(dx, 9), textcoords="offset points",
                         color=COLORS[b], fontsize=8.5, fontweight="bold",
                         ha="center")
+        # خط‌چین وضعیت پایدار همین برند
         ax.axhline(STEADY_STATE[i] * 100, color=COLORS[b], linestyle="--",
                    linewidth=1, alpha=0.6)
     ax.set_xlabel("Year")
@@ -199,8 +410,8 @@ def plot_trend_percent_by_year(single_hist):
                  "dashed = steady state: A 30%, B 50%, C 20%")
     ax.set_xlim(0, 50)
     ax.set_ylim(0, 62)
-    ax.set_xticks(range(0, 51, 2))
-    ax.tick_params(axis="x", labelsize=8)
+    ax.set_xticks(range(0, 51, 2))              # درجه‌بندی هر ۲ سال
+    ax.tick_params(axis="x", labelsize=8)       # کوچک‌تر کردن فونت اعداد محور افقی تا جا شوند
     ax.grid(alpha=0.3)
     ax.legend(loc="center right", fontsize=10)
     fig.tight_layout()
@@ -209,18 +420,25 @@ def plot_trend_percent_by_year(single_hist):
 
 
 def plot_stacked_area(expected_hist):
-    """Stacked-area view (exact evolution): the 3 shares always sum to 100%,
-    so this shows the composition of the whole market in each year."""
+    """نمودار ناحیه‌ای انباشته: ترکیب کل بازار در هر سال.
+
+    از محاسبه‌ی دقیق استفاده شده (نه شبیه‌سازی) تا مرزها صاف باشند.
+    چون سه سهم همیشه جمعشان ۱۰۰٪ است، ارتفاع کل ناحیه همیشه ۱۰۰ می‌ماند
+    و فقط سهم هر برند از این کل جابه‌جا می‌شود: ناحیه‌ی C که اول از همه
+    بزرگ‌تر است، کم‌کم کوچک می‌شود و جای آن را B می‌گیرد.
+    """
     years = np.arange(len(expected_hist))
     fig, ax = plt.subplots(figsize=(11, 5.5))
+    # stackplot سه سری داده را روی هم انباشته می‌کند: A پایین، B وسط، C بالا.
+    # *[ ... ] یعنی سه آرایه را به صورت سه ورودی جدا به تابع بده.
     ax.stackplot(years, *[expected_hist[:, i] * 100 for i in range(3)],
                  labels=[f"Brand {b}" for b in BRANDS],
-                 colors=[COLORS[b] for b in BRANDS], alpha=0.85)
+                 colors=[COLORS[b] for b in BRANDS], alpha=0.85)   # alpha = شفافیت رنگ
     ax.set_xlabel("Year")
     ax.set_ylabel("Market share (%)")
     ax.set_title("Market composition per year — stacked (exact evolution, years 0–50)")
     ax.set_xlim(0, 50)
-    ax.set_ylim(0, 100)
+    ax.set_ylim(0, 100)                         # اینجا محور تا ۱۰۰٪ است، چون کل بازار را نشان می‌دهیم
     ax.set_xticks(range(0, 51, 5))
     ax.grid(alpha=0.25)
     ax.legend(loc="center right", fontsize=10)
@@ -230,25 +448,35 @@ def plot_stacked_area(expected_hist):
 
 
 def plot_yearly_stacked_bars(single_hist):
-    """Stacked bars for selected years, with the exact % printed inside,
-    for reading the share of each brand in a specific year at a glance."""
+    """نمودار میله‌ای انباشته برای چند سال منتخب، با درصد دقیق داخل هر قسمت.
+
+    برای ارائه مفید است چون عدد دقیق هر برند در یک سال مشخص، داخل خود
+    میله نوشته شده و لازم نیست از روی محور خوانده شود.
+    """
+    # سال‌هایی که میله‌شان کشیده می‌شود (همه‌ی ۵۱ سال شلوغ می‌شد، پس منتخب‌ها):
     chosen = [0, 1, 2, 3, 5, 10, 20, 30, 40, 50]
     fig, ax = plt.subplots(figsize=(11, 5.5))
+
+    # bottom یعنی «ارتفاعی که این قسمت از میله از آن‌جا شروع می‌شود».
+    # برای برند اول صفر است؛ برای برند دوم برابر ارتفاع برند اول است و ...
+    # این‌طوری سه قسمت روی هم سوار می‌شوند و یک میله‌ی ۱۰۰درصدی می‌سازند.
     bottom = np.zeros(len(chosen))
     for i, b in enumerate(BRANDS):
-        vals = single_hist[chosen, i] * 100
+        vals = single_hist[chosen, i] * 100     # درصد این برند فقط در سال‌های منتخب
         ax.bar([str(y) for y in chosen], vals, bottom=bottom,
                color=COLORS[b], label=f"Brand {b}")
+        # نوشتن درصد در وسط هر قسمت از میله
         for x, (v, bot) in enumerate(zip(vals, bottom)):
-            if v >= 7:
+            if v >= 7:   # اگر قسمت خیلی باریک باشد (کمتر از ۷٪) عدد داخلش جا نمی‌شود، پس ردش کن
                 ax.text(x, bot + v / 2, f"{v:.1f}%", ha="center", va="center",
                         color="white", fontsize=9, fontweight="bold")
-        bottom += vals
+        bottom += vals   # کفِ قسمت بعدی = کف فعلی + ارتفاع این قسمت
     ax.set_xlabel("Year")
     ax.set_ylabel("Customers (%)")
     ax.set_title("Simulated share of each brand in selected years (Monte Carlo run)")
     ax.set_ylim(0, 100)
-    ax.grid(axis="y", alpha=0.3)
+    ax.grid(axis="y", alpha=0.3)                # شبکه فقط افقی (برای خواندن ارتفاع‌ها)
+    # راهنما زیر نمودار گذاشته شده (bbox_to_anchor) تا روی میله‌ها نیفتد و اعداد را نپوشاند.
     ax.legend(fontsize=10, loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=3)
     fig.tight_layout()
     fig.savefig(OUT / "yearly_stacked_bars.png", dpi=200)
@@ -256,28 +484,49 @@ def plot_yearly_stacked_bars(single_hist):
 
 
 def plot_monte_carlo_convergence(finals):
+    """نمودار همگرایی مونت‌کارلو: میانگینِ در حال رشدِ سهم پایانی در برابر تعداد اجراها.
+
+    محور افقی = تا این لحظه چند اجرا انجام شده؛ محور عمودی = میانگین سهم
+    پایانی روی همان اجراها. در ابتدا (اجراهای کم) میانگین زیاد بالا و پایین
+    می‌شود، ولی هرچه تعداد اجراها بیشتر می‌شود، منحنی صاف و روی خط وضعیت
+    پایدار قفل می‌شود. این نمودار «دلیل اعتماد به نتیجه‌ی مونت‌کارلو» است.
+    """
+    # میانگین تجمعی (Running Mean):
+    #   cumsum یعنی جمعِ تا این لحظه؛ تقسیم بر [1 , 2 , 3 , ...] یعنی میانگین تا این لحظه.
+    #   [:, None] بردار شمارنده را ستونی می‌کند تا بر هر سه ستون (برند) تقسیم شود.
     cumulative_mean = np.cumsum(finals, axis=0) / np.arange(1, len(finals) + 1)[:, None]
-    colors = ["#1f7a6d", "#d95f43", "#d9a441"]
+    colors = ["#1f7a6d", "#d95f43", "#d9a441"]   # همان رنگ‌های COLORS، به ترتیب A , B , C
     fig, ax = plt.subplots(figsize=(9, 5))
     for i, b in enumerate(BRANDS):
         ax.plot(cumulative_mean[:, i] * 100, color=colors[i],
                 label=f"Brand {b} — running mean")
+        # خط‌چین افقی: مقدار نظری وضعیت پایدار همین برند (مقایسه‌ی چشم)
         ax.axhline(STEADY_STATE[i] * 100, color=colors[i], linestyle="--",
                    linewidth=1.2, label=f"Brand {b} — steady state {STEADY_STATE[i]*100:.0f}%")
     ax.set_xlabel("Number of Monte Carlo runs")
     ax.set_ylabel("Mean final market share (%)")
     ax.set_title("Monte Carlo convergence — mean final share vs. number of runs")
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, ncol=2)
+    ax.legend(fontsize=8, ncol=2)               # راهنما در دو ستون تا جا شود
     fig.tight_layout()
     fig.savefig(OUT / "monte_carlo_convergence.png", dpi=200)
     plt.close(fig)
 
 
 def plot_final_distribution(finals):
+    """هیستوگرام سهم پایانی هر برند در ۱۰۰۰ اجرای مونت‌کارلو (سه نمودار کنار هم).
+
+    هر هیستوگرام نشان می‌دهد سهم پایانی یک برند در اجراهای مختلف چطور پخش
+    شده است: اگر توزیع دور مقدار وضعیت پایدار (خط‌چین مشکی) جمع شده باشد
+    و پهنای آن کم باشد، یعنی تخمین ما هم درست است هم دقیق.
+    خط قرمز = میانگین واقعی اجراها.
+    """
     colors = ["#1f7a6d", "#d95f43", "#d9a441"]
+    # سه زیرنمودار در یک ردیف (1×3) — یکی برای هر برند
     fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), sharex=False)
     for i, (ax, b) in enumerate(zip(axes, BRANDS)):
+        # bins=25 یعنی بازه‌ی مقادیر به ۲۵ ستون تقسیم شود؛ ارتفاع هر ستون =
+        # تعداد اجراهایی که سهم پایانی‌شان در آن بازه افتاده است.
         ax.hist(finals[:, i] * 100, bins=25, color=colors[i], alpha=0.8)
         ax.axvline(STEADY_STATE[i] * 100, color="black", linestyle="--",
                    label=f"Steady state {STEADY_STATE[i]*100:.0f}%")
@@ -286,47 +535,66 @@ def plot_final_distribution(finals):
         ax.set_title(f"Brand {b} — final share over {len(finals)} runs")
         ax.set_xlabel("Share (%)")
         ax.legend(fontsize=7)
-    axes[0].set_ylabel("Runs")
+    axes[0].set_ylabel("Runs")                  # برچسب محور عمودی فقط روی نمودار اول
     fig.tight_layout()
     fig.savefig(OUT / "monte_carlo_distribution.png", dpi=200)
     plt.close(fig)
 
 
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------------
+# بخش اصلی برنامه — وقتی فایل مستقیم اجرا شود (python markov_monte_carlo.py)
+# این بلوک ترتیب اجرای همه‌ی مراحل را مشخص می‌کند:
+#   ۱) حل وضعیت پایدار و چاپ آن   ۲) یک اجرای شبیه‌سازی
+#   ۳) محاسبه‌ی دقیق ریاضی        ۴) مونت‌کارلوی کامل و جدول مقایسه
+#   ۵) رسم و ذخیره‌ی همه‌ی نمودارها
+# ---------------------------------------------------------------------
 if __name__ == "__main__":
+    # چاپ ماتریس و توزیع اولیه برای اینکه کاربر ببیند برنامه با چه ورودی‌ای شروع کرده
     print("Transition matrix P:\n", P)
     print("Initial shares:", INITIAL_SHARES)
 
+    # --- قدم ۱: حل عددی وضعیت پایدار و مقایسه‌اش با جواب دستی اسلایدها ---
     pi_star = solve_steady_state()
     print(f"\nSteady state solved numerically : A={pi_star[0]:.4f}  B={pi_star[1]:.4f}  C={pi_star[2]:.4f}")
     print(f"Steady state from the slides    : A={STEADY_STATE[0]:.4f}  B={STEADY_STATE[1]:.4f}  C={STEADY_STATE[2]:.4f}")
+    # بررسی نهایی: آیا واقعاً pi_star * P برابر خود pi_star می‌شود؟
+    # (:.4f یعنی چاپ با ۴ رقم اعشار؛ allclose یعنی برابری با تلرانس کوچک)
     print("Check pi*P == pi:", np.allclose(pi_star @ P, pi_star))
 
+    # --- قدم ۲: یک اجرای شبیه‌سازی و چاپ ۱۱ سال اول و نتیجه‌ی سال ۵۰ ---
     single_df, single_hist = single_run()
     print("\nSingle Monte Carlo run (1,000 agents) — first 11 years:")
+    # این خط فقط برای «نمایش» است: ستون‌های درصدی را ×100 و گرد می‌کند
+    # تا جدول روی صفحه به صورت درصد دیده شود، نه کسر. (داده‌ی اصلی عوض نمی‌شود.)
     print((single_df.head(11).assign(**{c: (single_df[c] * 100).round(1)
                                         for c in single_df.columns if c != "Year"})
            ).to_string(index=False))
     print(f"Single run, year {N_YEARS}: "
           f"A={single_hist[-1,0]*100:.1f}%  B={single_hist[-1,1]*100:.1f}%  C={single_hist[-1,2]*100:.1f}%")
+    # نکته: single_hist[-1] یعنی «آخرین سطر» یعنی سال ۵۰.
 
-    _, expected_hist = expected_evolution()
+    # --- قدم ۳: محاسبه‌ی دقیق ریاضی (بدون تصادف) ---
+    _, expected_hist = expected_evolution()   # جدولش لازم نیست، فقط آرایه‌اش برای نمودار
     print(f"Exact evolution, year {N_YEARS}: "
           f"A={expected_hist[-1,0]*100:.2f}%  B={expected_hist[-1,1]*100:.2f}%  C={expected_hist[-1,2]*100:.2f}%")
 
+    # --- قدم ۴: مونت‌کارلوی کامل و ساخت جدول مقایسه با وضعیت پایدار ---
     mc_df, finals = monte_carlo()
+    # میانگین و انحراف معیار سهم پایانی هر برند روی ۱۰۰۰ اجرا
+    # axis=0 یعنی محاسبه در جهت سطرها (روی اجراها)، جداگانه برای هر برند.
     means, stds = finals.mean(axis=0), finals.std(axis=0)
     summary = pd.DataFrame({
         "Brand": BRANDS,
-        "Monte Carlo mean (%)": np.round(means * 100, 2),
-        "Monte Carlo std (%)": np.round(stds * 100, 2),
-        "Steady state (%)": STEADY_STATE * 100,
-        "Abs. error (pp)": np.round(np.abs(means - STEADY_STATE) * 100, 2),
+        "Monte Carlo mean (%)": np.round(means * 100, 2),     # میانگین مونت‌کارلو (درصد)
+        "Monte Carlo std (%)": np.round(stds * 100, 2),       # پراکندگی اجراها (هرچه کمتر، دقیق‌تر)
+        "Steady state (%)": STEADY_STATE * 100,               # مقدار نظری
+        "Abs. error (pp)": np.round(np.abs(means - STEADY_STATE) * 100, 2),  # قدرمطلق خطا به واحد درصد
     })
     summary.to_csv(OUT / "monte_carlo_summary.csv", index=False)
     print(f"\nMonte Carlo over {N_RUNS} independent runs (final year = {N_YEARS}):")
     print(summary.to_string(index=False))
 
+    # --- قدم ۵: رسم همه‌ی نمودارها (هر تابع، فایل PNG خودش را در outputs می‌سازد) ---
     plot_market_share(single_hist, expected_hist)
     plot_trend_percent_by_year(single_hist)
     plot_stacked_area(expected_hist)
